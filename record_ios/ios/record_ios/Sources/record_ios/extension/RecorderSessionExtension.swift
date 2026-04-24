@@ -74,12 +74,25 @@ extension AudioRecordingDelegate {
       }
     } else if type == AVAudioSession.InterruptionType.ended {
       if config.audioInterruption == AudioInterruptionMode.pauseResume {
+        // Apple's AVAudioSession contract: only resume when the system tells
+        // us we should. Skipping this check risks trying to reactivate the
+        // session in states where iOS rejects it (e.g. backgrounded app on
+        // iOS 26), which previously cascaded into a silent stop below.
+        if let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
+          let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
+          guard options.contains(.shouldResume) else { return }
+        }
         do {
           try AVAudioSession.sharedInstance().setActive(true)
           try resume()
         } catch {
           print("Unable to resume the recording: \(error.localizedDescription)")
-          stop { path in }
+          // Intentionally do NOT stop on failure. A failed reactivation is
+          // usually transient (most common cause: the app is suspended and
+          // iOS refuses setActive(true) until it foregrounds). Stopping here
+          // silently discarded the file path via stop { path in } — losing
+          // the user's recording. Leaving the recorder paused lets the
+          // embedding app retry resume() when conditions improve.
         }
       }
     }
